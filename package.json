@@ -61,7 +61,7 @@
   },
   "devDependencies": {
     "@angular/build": "^20.0.4",
-    "@angular/cli": "^20.0.4",
+    "@angular/cli": "^22.3.1",
     "@angular/compiler-cli": "^20.0.4",
     "@types/google.maps": "^3.58.1",
     "@types/node": "^20.12.13",
