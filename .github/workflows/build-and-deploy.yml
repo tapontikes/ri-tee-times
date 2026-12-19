@@ -70,15 +70,62 @@ jobs:
     needs: migrate
     environment: production
     steps:
-      - name: Deploy the Docker Compose stack
-        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          host: ${{ secrets.DEPLOY_SERVER_IP }}
-          username: ${{ secrets.DEPLOY_USER }}
-          # DEPLOY_KEY_V2 is locked on the server to ONE forced command (~/bin/deploy-golf.sh,
-          # see deploy/deploy-golf.sh in this repo): it can only deploy, never open a shell or run
-          # anything else, so this key being leaked is far less damaging than the old one.
-          key: ${{ secrets.DEPLOY_KEY_V2 }}
-          # The branch is passed as data (validated server-side against an allow-pattern and the
-          # list of real remote branches) instead of being pasted into a shell script.
-          script: deploy ${{ github.event.inputs.target_branch || 'master' }}
+          ref: ${{ github.event.inputs.target_branch || 'master' }}
+          persist-credentials: false
+
+      # Every deploy step is here; there is no deploy script on the server. DEPLOY_SSH_KEY belongs to
+      # the deploy-golf user, which may sudo only the exact docker commands below
+      # (/etc/sudoers.d/deploy-golf on the server). Changing one of them means changing it there too.
+      - name: Set up ssh
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Check the server's docker-compose.yml matches this one
+        env:
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$TARGET" \
+            "sudo -n /usr/bin/cat /home/tom/ri-tee-times/docker-compose.yml" > server-compose.yml
+          diff server-compose.yml docker-compose.yml || {
+            echo "::error::docker-compose.yml differs from the server's. Update ~/ri-tee-times on the server, then run this again. Nothing was deployed."
+            exit 1
+          }
+
+      - name: Pull the image, restart, check health, roll back on failure
+        env:
+          TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$TARGET" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          IMAGE=tapontikes/golf-ri.com
+          docker() { sudo -n /usr/bin/docker "$@" </dev/null; }
+          up() { docker compose -f /home/tom/ri-tee-times/docker-compose.yml up -d --no-deps --force-recreate app; }
+          healthy() {
+            for _ in $(seq 1 30); do
+              sleep 2
+              [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/)" = 200 ] && return 0
+            done
+            return 1
+          }
+          docker tag $IMAGE:latest $IMAGE:previous
+          docker pull $IMAGE:latest
+          if up && healthy; then
+            echo "new version is live and healthy"
+          else
+            echo "the new version did not come up healthy - rolling back"
+            docker tag $IMAGE:previous $IMAGE:latest
+            up || true
+            if healthy; then echo "rolled back; the previous version is running"
+            else echo "ROLLBACK ALSO UNHEALTHY - check: docker logs ri-tee-times-app-1"; fi
+            exit 1
+          fi
+          docker image prune -f
+          REMOTE

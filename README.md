@@ -16,6 +16,10 @@ https://golf-ri.com
 
 ### Deploying
 
-Pushes to `master` build the image, run Supabase migrations and deploy over SSH with the
-`DEPLOY_KEY_V2` secret. That key is locked on the server to a single forced command
-(`~/bin/deploy-golf.sh`, source in [`deploy/deploy-golf.sh`](deploy/deploy-golf.sh)): it can deploy and nothing else.
+Pushes to `master` build the image, run Supabase migrations and deploy over SSH. Every step is in
+[`build-and-deploy.yml`](.github/workflows/build-and-deploy.yml); the server has no deploy script. If the new
+version does not answer, the previous image is put back (database migrations are not undone). The key belongs to the
+`deploy-golf` server user, which may run only the docker commands in that workflow.
+
+Changes to `docker-compose.yml` are applied by hand: update `~/ri-tee-times` on the server before the deploy runs.
+The workflow stops before touching the app if the two files differ.
