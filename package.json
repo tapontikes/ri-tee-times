@@ -29,7 +29,7 @@
     "@launchdarkly/observability-node": "^1.1.1",
     "@launchdarkly/session-replay": "^1.1.2",
     "@primeng/themes": "^21.0.4",
-    "axios": "^1.8.4",
+    "axios": "^1.23.0",
     "axios-cookiejar-support": "^5.0.5",
     "cheerio": "^1.0.0-rc.12",
     "cookie-parser": "~1.4.6",
